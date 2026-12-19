@@ -39,7 +39,12 @@ export function describeError(e: unknown): string {
   if (e instanceof CookidooError) {
     if (e.moderated) return e.message;
     if (e.stage === "image-signature" || e.stage === "image-upload") return `Image upload failed at stage "${e.stage}" (${e.status}): ${e.message}`;
-    return e.stage === "api" ? `Cookidoo request failed (${e.status}): ${e.message}` : `Cookidoo login failed at stage "${e.stage}" (${e.status}): ${e.message}`;
+    if (e.stage === "api") {
+      // A 4xx answer explains what Cookidoo rejected; pass a short, single-line excerpt on.
+      const detail = e.status >= 400 && e.status < 500 && e.body ? ` Cookidoo said: ${e.body.replace(/\s+/g, " ").trim().slice(0, 300)}` : "";
+      return `Cookidoo request failed (${e.status}): ${e.message}${detail}`;
+    }
+    return `Cookidoo login failed at stage "${e.stage}" (${e.status}): ${e.message}`;
   }
   if (e instanceof RateLimitError) return e.message;
   return "Unexpected error";
