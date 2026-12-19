@@ -26,8 +26,7 @@ function numberOf(value: unknown): number | undefined {
 export function toPatchBody(fields: PatchFields): Record<string, unknown> {
   const body: Record<string, unknown> = {};
   if (fields.ingredients) body.ingredients = fields.ingredients.map((text) => ({ type: "INGREDIENT", text }));
-  // missedUsages: [] as the current editor sends it; cookidoo.ch rejects steps without it.
-  if (fields.steps) body.instructions = fields.steps.map((s) => ({ type: "STEP", text: s.text, annotations: s.annotations, missedUsages: [] }));
+  if (fields.steps) body.instructions = fields.steps.map((s) => ({ type: "STEP", text: s.text, annotations: s.annotations }));
   for (const key of ["tools", "prepTime", "cookTime", "totalTime", "yield", "hints"] as const) {
     if (fields[key] !== undefined) body[key] = fields[key];
   }
