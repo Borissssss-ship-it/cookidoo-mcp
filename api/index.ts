@@ -11,7 +11,7 @@ const config = loadAuthConfig();
 const cookidoo = loadCookidooConfig();
 // Module-level: the Cookidoo token stays cached while the instance is warm.
 const store = new CookidooClient(cookidoo);
-const app = createApp({ config, google: createGoogleAuth(config), store, labels: labelsFor(cookidoo.locale) });
+const app = createApp({ config, google: createGoogleAuth(config), store, planner: store, labels: labelsFor(cookidoo.locale) });
 const handler = handle(app);
 
 export const GET = handler;
