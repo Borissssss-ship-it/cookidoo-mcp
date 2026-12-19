@@ -25,6 +25,7 @@ function numberOf(value: unknown): number | undefined {
 // The PATCH body Cookidoo expects for the given fields; only fields that are set are sent.
 export function toPatchBody(fields: PatchFields): Record<string, unknown> {
   const body: Record<string, unknown> = {};
+  if (fields.name !== undefined) body.name = fields.name;
   if (fields.ingredients) body.ingredients = fields.ingredients.map((text) => ({ type: "INGREDIENT", text }));
   if (fields.steps) body.instructions = fields.steps.map((s) => ({ type: "STEP", text: s.text, annotations: s.annotations }));
   for (const key of ["tools", "prepTime", "cookTime", "totalTime", "yield", "hints"] as const) {
