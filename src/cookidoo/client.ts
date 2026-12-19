@@ -51,8 +51,21 @@ export class CookidooClient {
   // cookidoo.ch accepts one field group per PATCH: ingredients, instructions, tools, yield,
   // times, hints, image, each alone (the editor saves them the same way). Two groups in one body
   // come back as a bare 400 "clientError". Ingredients go first, so step chips can refer to them.
+  // A recipe created a moment ago rejects its first PATCH with the same 400 for about a second:
+  // the first group is resent after a short wait.
   async patchRecipe(id: string, fields: PatchFields): Promise<void> {
-    for (const body of patchGroups(toPatchBody(fields))) await this.request("PATCH", this.recipePath(id), { body });
+    const groups = patchGroups(toPatchBody(fields));
+    for (const [i, body] of groups.entries()) {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await this.request("PATCH", this.recipePath(id), { body });
+          break;
+        } catch (e) {
+          if (i > 0 || attempt >= 3 || !(e instanceof CookidooError) || e.status !== 400) throw e;
+          await sleep(FIRST_PATCH_RETRY_MS * (attempt + 1));
+        }
+      }
+    }
   }
 
   // Upload a JPEG/PNG and return its Cookidoo image path (prod/img/customer-recipe/<id>.jpg).
@@ -241,6 +254,9 @@ export class CookidooClient {
     return fetchText(url, { method, headers, body, redirect: "manual" }, API_TIMEOUT_MS, "api", `${method} ${path}`);
   }
 }
+
+// Wait before resending the first PATCH of a fresh recipe (times 1, 2, 3).
+export const FIRST_PATCH_RETRY_MS = 800;
 
 // Order in which the field groups are sent.
 const PATCH_GROUPS: string[][] = [["ingredients"], ["instructions"], ["tools"], ["yield"], ["prepTime", "cookTime", "totalTime"], ["hints"], ["image", "isImageOwnedByUser"], ["name"]];
