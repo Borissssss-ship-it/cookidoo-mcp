@@ -11,11 +11,16 @@ import {
   RECIPE_ID,
   UPLOAD_TIMEOUT_MS,
   DAY_KEY,
+  IMAGE_PATH_PATTERN,
 } from "../constants/cookidoo.js";
 import { CiamSession } from "./auth.js";
 import { CookidooError, fetchText, parseJson } from "./errors.js";
 import { asRecord, normalizeRecipe, snippet, toPatchBody } from "./normalize.js";
+import { DEFAULT_DEVICES } from "../constants/devices.js";
 import type { PatchFields, PlanDay, Recipe, RecipeSummary, SearchHit } from "./types.js";
+
+// A Cookidoo image path inside a CDN display URL.
+const IMAGE_PATH_IN_URL = new RegExp(`(${IMAGE_PATH_PATTERN})`);
 
 // Created Recipes API of one Cookidoo account (country and locale from the config).
 export class CookidooClient {
@@ -49,7 +54,40 @@ export class CookidooClient {
   }
 
   async patchRecipe(id: string, fields: PatchFields): Promise<void> {
-    await this.request("PATCH", this.recipePath(id), { body: toPatchBody(fields) });
+    let body = toPatchBody(fields);
+    // Cookidoo checks the whole recipe when its content or devices change, and rejects a partial
+    // body with a bare "clientError" (seen on cookidoo.ch). Those changes go as the full recipe,
+    // as the editor and the other Cookidoo clients send it.
+    if (body.ingredients !== undefined || body.instructions !== undefined || body.tools !== undefined) body = await this.fullBody(id, body);
+    await this.request("PATCH", this.recipePath(id), { body });
+  }
+
+  // The stored recipe as a complete PATCH body, with patch laid over it.
+  private async fullBody(id: string, patch: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { data } = await this.request("GET", this.recipePath(id), { accept: FULL_VIEW_ACCEPT });
+    const top = asRecord(data) ?? {};
+    const content = asRecord(top.recipeContent) ?? top;
+    const stored = normalizeRecipe(data, id);
+    const image = typeof content.image === "string" ? IMAGE_PATH_IN_URL.exec(content.image)?.[1] : undefined;
+    const prep = stored.prepTime ?? 0;
+    const total = stored.totalTime ?? prep;
+    const base: Record<string, unknown> = {
+      name: stored.name,
+      image: image ?? null,
+      isImageOwnedByUser: image ? content.isImageOwnedByUser === true || content.isImageCopyrightOwned === true : false,
+      tools: stored.tools.length ? stored.tools : DEFAULT_DEVICES,
+      yield: stored.yield ?? { value: 4, unitText: "portion" },
+      prepTime: prep,
+      cookTime: Math.max(0, total - prep),
+      totalTime: total,
+      ...toPatchBody({ ingredients: stored.ingredients, steps: stored.steps }),
+      hints: stored.hints ?? "",
+      workStatus: typeof top.workStatus === "string" ? top.workStatus : "PRIVATE",
+      recipeMetadata: { requiresAnnotationsCheck: false },
+    };
+    const body = { ...base, ...patch };
+    if (patch.image === undefined) body.isImageOwnedByUser = base.isImageOwnedByUser;
+    return body;
   }
 
   // Upload a JPEG/PNG and return its Cookidoo image path (prod/img/customer-recipe/<id>.jpg).
