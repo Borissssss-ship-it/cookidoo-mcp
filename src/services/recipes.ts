@@ -11,6 +11,7 @@ import type { Labels } from "../i18n/index.js";
 import { isCreditLine, prepareImage, withCredit, type ImageInput, type Lookup } from "./images.js";
 
 export interface RecipeInput extends Metadata {
+  name?: string;
   ingredients?: string[];
   steps?: StepInput[];
   image?: ImageInput;
@@ -85,6 +86,7 @@ export async function planUpdate(store: RecipeStore, id: string, input: RecipeIn
   let warnings: string[] = [];
   if ((input.ingredients === undefined) !== (input.steps === undefined)) throw new ValidationError("ingredients and steps must be sent together");
   const fields = metadataFields(input);
+  if (input.name !== undefined) fields.name = input.name;
   if (input.ingredients && input.steps) {
     // Steps are checked against the devices the recipe is for: the new ones, or the stored ones.
     const tools = input.tools ?? (await store.getRecipe(id)).tools;
