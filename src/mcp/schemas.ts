@@ -96,6 +96,7 @@ export const createSchema = z
 export const updateSchema = z
   .object({
     id: recipeId,
+    name: z.string().min(1).optional().describe("New name; keep the (device, Claude date) suffix"),
     ingredients: z.array(z.string().min(1)).min(1).optional().describe("Send together with steps"),
     steps: z.array(step).min(1).optional().describe("Send together with ingredients"),
     ...metadata,
