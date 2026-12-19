@@ -4,7 +4,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import pkg from "../../package.json" with { type: "json" };
-import type { PlannerStore, RecipeStore } from "../cookidoo/client.js";
+import type { CollectionStore, PlannerStore, RecipeStore } from "../cookidoo/client.js";
 import { GERMAN, type Labels } from "../i18n/index.js";
 import type { Lookup } from "../services/images.js";
 import { registerCreateRecipe } from "./tools/create-recipe.js";
@@ -14,6 +14,8 @@ import { registerListRecipes } from "./tools/list-recipes.js";
 import { registerFindImage } from "./tools/find-image.js";
 import { registerDeleteRecipe } from "./tools/delete-recipe.js";
 import { registerWeekPlan } from "./tools/week-plan.js";
+import { registerCopyRecipe } from "./tools/copy-recipe.js";
+import { registerCollections } from "./tools/collections.js";
 
 // One MCP request: a new server with the recipe and week-plan tools, answered as JSON.
 export async function handleMcp(request: Request, ctx: ToolContext): Promise<Response> {
@@ -28,6 +30,8 @@ export interface ToolContext {
   store: RecipeStore;
   // Week plan ("Meine Woche") and recipe search; without it those tools are not offered.
   planner?: PlannerStore;
+  // Collections and official recipes; without it those tools are not offered.
+  collections?: CollectionStore;
   // Throws when the caller is over the rate limit.
   checkRate: () => void;
   // Label language for mode labels and setting words; default German.
@@ -36,7 +40,7 @@ export interface ToolContext {
   lookup?: Lookup;
 }
 
-// Registers the six recipe tools on one server.
+// Registers the recipe, copy, week-plan and collection tools on one server.
 export function registerTools(server: McpServer, ctx: ToolContext): void {
   const labels = ctx.labels ?? GERMAN;
   registerCreateRecipe(server, ctx, labels);
@@ -46,4 +50,6 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   registerFindImage(server, ctx);
   registerDeleteRecipe(server, ctx);
   registerWeekPlan(server, ctx);
+  registerCopyRecipe(server, ctx, labels);
+  registerCollections(server, ctx);
 }
