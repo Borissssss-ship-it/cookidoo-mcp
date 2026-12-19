@@ -11,16 +11,11 @@ import {
   RECIPE_ID,
   UPLOAD_TIMEOUT_MS,
   DAY_KEY,
-  IMAGE_PATH_PATTERN,
 } from "../constants/cookidoo.js";
 import { CiamSession } from "./auth.js";
 import { CookidooError, fetchText, parseJson } from "./errors.js";
 import { asRecord, normalizeRecipe, snippet, toPatchBody } from "./normalize.js";
-import { DEFAULT_DEVICES } from "../constants/devices.js";
 import type { PatchFields, PlanDay, Recipe, RecipeSummary, SearchHit } from "./types.js";
-
-// A Cookidoo image path inside a CDN display URL.
-const IMAGE_PATH_IN_URL = new RegExp(`(${IMAGE_PATH_PATTERN})`);
 
 // Created Recipes API of one Cookidoo account (country and locale from the config).
 export class CookidooClient {
@@ -53,41 +48,11 @@ export class CookidooClient {
     return id;
   }
 
+  // cookidoo.ch accepts one field group per PATCH: ingredients, instructions, tools, yield,
+  // times, hints, image, each alone (the editor saves them the same way). Two groups in one body
+  // come back as a bare 400 "clientError". Ingredients go first, so step chips can refer to them.
   async patchRecipe(id: string, fields: PatchFields): Promise<void> {
-    let body = toPatchBody(fields);
-    // Cookidoo checks the whole recipe when its content or devices change, and rejects a partial
-    // body with a bare "clientError" (seen on cookidoo.ch). Those changes go as the full recipe,
-    // as the editor and the other Cookidoo clients send it.
-    if (body.ingredients !== undefined || body.instructions !== undefined || body.tools !== undefined) body = await this.fullBody(id, body);
-    await this.request("PATCH", this.recipePath(id), { body });
-  }
-
-  // The stored recipe as a complete PATCH body, with patch laid over it.
-  private async fullBody(id: string, patch: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const { data } = await this.request("GET", this.recipePath(id), { accept: FULL_VIEW_ACCEPT });
-    const top = asRecord(data) ?? {};
-    const content = asRecord(top.recipeContent) ?? top;
-    const stored = normalizeRecipe(data, id);
-    const image = typeof content.image === "string" ? IMAGE_PATH_IN_URL.exec(content.image)?.[1] : undefined;
-    const prep = stored.prepTime ?? 0;
-    const total = stored.totalTime ?? prep;
-    const base: Record<string, unknown> = {
-      name: stored.name,
-      image: image ?? null,
-      isImageOwnedByUser: image ? content.isImageOwnedByUser === true || content.isImageCopyrightOwned === true : false,
-      tools: stored.tools.length ? stored.tools : DEFAULT_DEVICES,
-      yield: stored.yield ?? { value: 4, unitText: "portion" },
-      prepTime: prep,
-      cookTime: Math.max(0, total - prep),
-      totalTime: total,
-      ...toPatchBody({ ingredients: stored.ingredients, steps: stored.steps }),
-      hints: stored.hints ?? "",
-      workStatus: typeof top.workStatus === "string" ? top.workStatus : "PRIVATE",
-      recipeMetadata: { requiresAnnotationsCheck: false },
-    };
-    const body = { ...base, ...patch };
-    if (patch.image === undefined) body.isImageOwnedByUser = base.isImageOwnedByUser;
-    return body;
+    for (const body of patchGroups(toPatchBody(fields))) await this.request("PATCH", this.recipePath(id), { body });
   }
 
   // Upload a JPEG/PNG and return its Cookidoo image path (prod/img/customer-recipe/<id>.jpg).
@@ -236,6 +201,12 @@ export class CookidooClient {
   // DELETE is used only by deleteRecipe, which deletes one recipe by id.
   private async request(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, opts: { body?: unknown; accept?: string } = {}): Promise<{ status: number; data: unknown }> {
     let { res, text } = await this.send(method, path, opts, await this.session.accessToken());
+    // Several PATCHes in a row can hit Cookidoo's rate limit: wait and resend, up to three times.
+    for (let attempt = 0; res.status === 429 && attempt < 3; attempt++) {
+      const after = Number(res.headers.get("retry-after"));
+      await sleep(Number.isFinite(after) && after > 0 ? Math.min(after, 5) * 1000 : 500 * 2 ** attempt);
+      ({ res, text } = await this.send(method, path, opts, await this.session.accessToken()));
+    }
     // The cached token can be rejected before it expires (a login elsewhere, say): renew once and resend.
     if (res.status === 401) {
       await this.session.renew();
@@ -269,6 +240,26 @@ export class CookidooClient {
     // No silent redirects: a redirect to a login page would otherwise come back as a 200 page.
     return fetchText(url, { method, headers, body, redirect: "manual" }, API_TIMEOUT_MS, "api", `${method} ${path}`);
   }
+}
+
+// Order in which the field groups are sent.
+const PATCH_GROUPS: string[][] = [["ingredients"], ["instructions"], ["tools"], ["yield"], ["prepTime", "cookTime", "totalTime"], ["hints"], ["image", "isImageOwnedByUser"], ["name"]];
+
+// Split a PATCH body into the single-group bodies cookidoo.ch accepts.
+export function patchGroups(body: Record<string, unknown>): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  const seen = new Set<string>();
+  for (const keys of PATCH_GROUPS) {
+    const part: Record<string, unknown> = {};
+    for (const k of keys) if (body[k] !== undefined) { part[k] = body[k]; seen.add(k); }
+    if (Object.keys(part).length) out.push(part);
+  }
+  for (const [k, v] of Object.entries(body)) if (!seen.has(k) && v !== undefined) out.push({ [k]: v });
+  return out;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
 }
 
 export type RecipeStore = Pick<CookidooClient, "createRecipe" | "patchRecipe" | "getRecipe" | "listRecipes" | "recipeUrl" | "deleteRecipe" | "uploadImage">;
