@@ -10,11 +10,12 @@ import {
   IMAGE_UPLOAD_URL,
   RECIPE_ID,
   UPLOAD_TIMEOUT_MS,
+  DAY_KEY,
 } from "../constants/cookidoo.js";
 import { CiamSession } from "./auth.js";
 import { CookidooError, fetchText, parseJson } from "./errors.js";
 import { asRecord, normalizeRecipe, snippet, toPatchBody } from "./normalize.js";
-import type { PatchFields, Recipe, RecipeSummary } from "./types.js";
+import type { PatchFields, PlanDay, Recipe, RecipeSummary, SearchHit } from "./types.js";
 
 // Created Recipes API of one Cookidoo account (country and locale from the config).
 export class CookidooClient {
@@ -117,9 +118,85 @@ export class CookidooClient {
     };
   }
 
+  // ---- Planning ("Meine Woche") and search, paths as in planning/.well-known/home ----
+
+  // The planning and search APIs take the language (de-CH), the search path the bare language (de).
+  private dayPath(day: string): string {
+    if (!DAY_KEY.test(day)) throw new CookidooError("api", 0, `Not a date (YYYY-MM-DD): ${JSON.stringify(day.slice(0, 20))}`);
+    return day;
+  }
+
+  // The week (Monday to Sunday) that contains day, as Cookidoo plans it.
+  async getWeek(day: string): Promise<PlanDay[]> {
+    const { data } = await this.request("GET", `planning/${this.cfg.locale}/api/my-week/${this.dayPath(day)}`);
+    const days = asRecord(data)?.myDays;
+    if (!Array.isArray(days)) throw new CookidooError("api", 200, "The week plan came back without myDays");
+    return days.map((raw) => {
+      const d = asRecord(raw) ?? {};
+      const official = Array.isArray(d.recipes) ? d.recipes : [];
+      const customObjects = Array.isArray(d.customerRecipes) ? d.customerRecipes : [];
+      const customIds = Array.isArray(d.customerRecipeIds) ? d.customerRecipeIds.filter((x): x is string => typeof x === "string") : [];
+      const recipes: PlanDay["recipes"] = [];
+      for (const r of official) {
+        const o = asRecord(r) ?? {};
+        const id = String(o.id ?? "");
+        recipes.push({ id, name: String(o.title ?? ""), source: "cookidoo", url: RECIPE_ID.test(id) ? `${this.baseUrl}/recipes/recipe/${this.cfg.locale}/${id}` : "" });
+      }
+      for (const r of customObjects) {
+        const o = asRecord(r) ?? {};
+        const id = String(o.id ?? "");
+        recipes.push({ id, name: String(o.title ?? ""), source: "created", url: RECIPE_ID.test(id) ? this.recipeUrl(id) : "" });
+      }
+      for (const id of customIds) {
+        if (recipes.some((r) => r.id === id)) continue;
+        recipes.push({ id, name: "", source: "created", url: RECIPE_ID.test(id) ? this.recipeUrl(id) : "" });
+      }
+      return { date: String(d.dayKey ?? ""), recipes };
+    });
+  }
+
+  // Plans recipes of one source on one day. Created recipes go with recipeSource CUSTOMER.
+  async planRecipes(day: string, ids: string[], source: "created" | "cookidoo"): Promise<void> {
+    for (const id of ids) if (!RECIPE_ID.test(id)) throw new CookidooError("api", 0, `Not a recipe id: ${JSON.stringify(id.slice(0, 40))}`);
+    const body: Record<string, unknown> = { recipeIds: ids, dayKey: this.dayPath(day) };
+    if (source === "created") body.recipeSource = "CUSTOMER";
+    await this.request("PUT", `planning/${this.cfg.locale}/api/my-day`, { body });
+  }
+
+  // Removes one recipe from one day of the plan.
+  async unplanRecipe(day: string, id: string, source: "created" | "cookidoo"): Promise<void> {
+    if (!RECIPE_ID.test(id)) throw new CookidooError("api", 0, `Not a recipe id: ${JSON.stringify(id.slice(0, 40))}`);
+    const query = source === "created" ? "?recipeSource=CUSTOMER" : "";
+    await this.request("DELETE", `planning/${this.cfg.locale}/api/my-day/${this.dayPath(day)}/recipes/${encodeURIComponent(id)}${query}`);
+  }
+
+  // Searches the official Cookidoo recipes.
+  async searchRecipes(query: string, opts: { device?: string; page?: number; pageSize?: number } = {}): Promise<{ total: number; hits: SearchHit[] }> {
+    const params = new URLSearchParams({ query });
+    if (opts.device) params.set("tmv", opts.device);
+    if (opts.page !== undefined) params.set("page", String(opts.page));
+    if (opts.pageSize !== undefined) params.set("pageSize", String(opts.pageSize));
+    const lang = this.cfg.locale.split("-")[0] ?? "de";
+    const { data } = await this.request("GET", `search/${encodeURIComponent(lang)}?${params.toString()}`);
+    const body = asRecord(data) ?? {};
+    const raw = Array.isArray(body.data) ? body.data : Array.isArray(body.recipes) ? body.recipes : [];
+    const hits: SearchHit[] = [];
+    for (const item of raw) {
+      const o = asRecord(item);
+      if (!o) continue;
+      const id = typeof o.id === "string" ? o.id : "";
+      if (!RECIPE_ID.test(id)) continue;
+      const name = typeof o.title === "string" ? o.title : typeof o.name === "string" ? o.name : "";
+      const time = typeof o.totalTime === "number" ? o.totalTime : undefined;
+      const rating = typeof o.rating === "number" ? o.rating : undefined;
+      hits.push({ id, name, url: `${this.baseUrl}/recipes/recipe/${this.cfg.locale}/${id}`, ...(time !== undefined ? { total_time_s: time } : {}), ...(rating !== undefined ? { rating } : {}) });
+    }
+    return { total: typeof body.total === "number" ? body.total : hits.length, hits };
+  }
+
   // Authenticated JSON request against https://cookidoo.<country>/<path>.
   // DELETE is used only by deleteRecipe, which deletes one recipe by id.
-  private async request(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, opts: { body?: unknown; accept?: string } = {}): Promise<{ status: number; data: unknown }> {
+  private async request(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, opts: { body?: unknown; accept?: string } = {}): Promise<{ status: number; data: unknown }> {
     let { res, text } = await this.send(method, path, opts, await this.session.accessToken());
     // The cached token can be rejected before it expires (a login elsewhere, say): renew once and resend.
     if (res.status === 401) {
@@ -157,3 +234,4 @@ export class CookidooClient {
 }
 
 export type RecipeStore = Pick<CookidooClient, "createRecipe" | "patchRecipe" | "getRecipe" | "listRecipes" | "recipeUrl" | "deleteRecipe" | "uploadImage">;
+export type PlannerStore = Pick<CookidooClient, "getWeek" | "planRecipes" | "unplanRecipe" | "searchRecipes">;
