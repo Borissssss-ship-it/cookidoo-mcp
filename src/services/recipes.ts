@@ -47,8 +47,19 @@ export class RecipeNotFilledError extends Error {
   }
 }
 
+// Only recipes with "Claude" in the name may be created, changed or deleted through this server:
+// the family account also holds recipes written by hand, and those stay untouched.
+const CLAUDE_NAME = /\bClaude\b/;
+
+export function assertClaudeName(name: string, action: string): void {
+  if (!CLAUDE_NAME.test(name)) {
+    throw new ValidationError(`${action} is only allowed for recipes with "Claude" in the name (e.g. "Linsensuppe (TM7, Claude 19.12.2026)"); "${name}" is not one of them`);
+  }
+}
+
 // Checks metadata and builds the steps; no Cookidoo call.
 export function planCreate(input: CreateInput, labels: Labels): CreatePlan {
+  assertClaudeName(input.name, "Creating");
   const meta = metadataFields(input);
   const built = buildSteps(input.steps, input.ingredients, { labels, tools: input.tools ?? DEFAULT_DEVICES });
   return { meta, built };
@@ -86,10 +97,14 @@ export async function planUpdate(store: RecipeStore, id: string, input: RecipeIn
   let warnings: string[] = [];
   if ((input.ingredients === undefined) !== (input.steps === undefined)) throw new ValidationError("ingredients and steps must be sent together");
   const fields = metadataFields(input);
+  if (Object.keys(fields).length === 0 && input.name === undefined && !input.ingredients && !input.image) throw new ValidationError("Nothing to update");
+  if (input.name !== undefined) assertClaudeName(input.name, "Renaming");
+  const current = await store.getRecipe(id);
+  assertClaudeName(current.name, "Changing");
   if (input.name !== undefined) fields.name = input.name;
   if (input.ingredients && input.steps) {
     // Steps are checked against the devices the recipe is for: the new ones, or the stored ones.
-    const tools = input.tools ?? (await store.getRecipe(id)).tools;
+    const tools = input.tools ?? current.tools;
     const built = buildSteps(input.steps, input.ingredients, { labels, tools });
     fields.ingredients = input.ingredients;
     fields.steps = built.steps;
@@ -98,7 +113,7 @@ export async function planUpdate(store: RecipeStore, id: string, input: RecipeIn
     // New devices, old steps: the stored steps must still be valid on the new devices
     // (e.g. no browning on a TM6, no manual Varoma on a TM7). The editor rewrites steps
     // on a device switch; here the caller has to send fitting steps instead.
-    const stored = await store.getRecipe(id);
+    const stored = current;
     if (stored.steps.length > 0) assertStoredStepsFit(stored, input.tools, labels);
   }
   let uploaded = false;
@@ -108,14 +123,14 @@ export async function planUpdate(store: RecipeStore, id: string, input: RecipeIn
     uploaded = image.uploaded;
     if (uploaded) {
       // A new image replaces the old image's credit line (or removes it when the new one needs none).
-      const hints = input.hints ?? (await store.getRecipe(id)).hints?.split("\n") ?? [];
+      const hints = input.hints ?? current.hints?.split("\n") ?? [];
       if (image.credit || hints.some(isCreditLine)) fields.hints = withCredit(hints.filter((line) => !isCreditLine(line)), image.credit);
     }
   }
   // A Cookidoo image path (e.g. the image get_recipe returned) is not a new image: its credit stays.
   if (!uploaded && input.hints) {
     // Same image, new tips: keep the stored image credit, a license may require it.
-    const stored = (await store.getRecipe(id)).hints?.split("\n").filter(isCreditLine) ?? [];
+    const stored = current.hints?.split("\n").filter(isCreditLine) ?? [];
     fields.hints = [...input.hints, ...stored.filter((line) => !input.hints!.includes(line))].join("\n");
   }
   if (Object.keys(fields).length === 0) throw new ValidationError("Nothing to update");
@@ -140,6 +155,7 @@ export async function applyUpdate(store: RecipeStore, id: string, fields: PatchF
 // Deletes the recipe only when confirmName is its exact current name.
 export async function deleteConfirmed(store: RecipeStore, id: string, confirmName: string): Promise<{ deleted: boolean; name: string }> {
   const recipe = await store.getRecipe(id);
+  assertClaudeName(recipe.name, "Deleting");
   if (recipe.name !== confirmName) return { deleted: false, name: recipe.name };
   await store.deleteRecipe(id);
   return { deleted: true, name: recipe.name };
