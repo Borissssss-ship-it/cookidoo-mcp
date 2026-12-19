@@ -15,7 +15,7 @@ import {
 import { CiamSession } from "./auth.js";
 import { CookidooError, fetchText, parseJson } from "./errors.js";
 import { asRecord, normalizeRecipe, snippet, toPatchBody } from "./normalize.js";
-import type { PatchFields, PlanDay, Recipe, RecipeSummary, SearchHit } from "./types.js";
+import type { CollectionDetail, CollectionSummary, OfficialRecipe, PatchFields, PlanDay, Recipe, RecipeSummary, SearchHit } from "./types.js";
 
 // Created Recipes API of one Cookidoo account (country and locale from the config).
 export class CookidooClient {
@@ -210,8 +210,103 @@ export class CookidooClient {
     return { total: typeof body.total === "number" ? body.total : hits.length, hits };
   }
 
+  // ---- Collections ("Meine Sammlungen" and saved official collections) ----
+
+  private listPath(kind: "custom" | "official", id?: string): string {
+    const base = `organize/${this.cfg.locale}/api/${kind === "custom" ? "custom-list" : "managed-list"}`;
+    if (id === undefined) return base;
+    if (!RECIPE_ID.test(id)) throw new CookidooError("api", 0, `Not a collection id: ${JSON.stringify(id.slice(0, 40))}`);
+    return `${base}/${encodeURIComponent(id)}`;
+  }
+
+  // All custom lists and saved official collections, every page.
+  async listCollections(): Promise<CollectionSummary[]> {
+    const out: CollectionSummary[] = [];
+    for (const kind of ["custom", "official"] as const) {
+      const key = kind === "custom" ? "customlists" : "managedlists";
+      for (let page = 0; page < 20; page++) {
+        const { data } = await this.request("GET", `${this.listPath(kind)}?page=${page}`);
+        const body = asRecord(data) ?? {};
+        const lists = Array.isArray(body[key]) ? (body[key] as unknown[]) : [];
+        for (const raw of lists) out.push(collectionSummary(raw, kind));
+        const pages = asRecord(body.page)?.totalPages;
+        if (typeof pages !== "number" || page + 1 >= pages) break;
+      }
+    }
+    return out;
+  }
+
+  // One collection with its recipes (official recipes; Cookidoo keeps Created Recipes out of collections).
+  async getCollection(id: string, kind: "custom" | "official"): Promise<CollectionDetail> {
+    const { data } = await this.request("GET", this.listPath(kind, id));
+    const body = asRecord(asRecord(data)?.content) ?? asRecord(data) ?? {};
+    const recipes: CollectionDetail["recipes"] = [];
+    const seen = new Set<string>();
+    for (const ch of Array.isArray(body.chapters) ? body.chapters : []) {
+      for (const r of Array.isArray(asRecord(ch)?.recipes) ? (asRecord(ch)!.recipes as unknown[]) : []) {
+        const o = asRecord(r) ?? {};
+        const rid = String(o.id ?? "");
+        if (!RECIPE_ID.test(rid) || seen.has(rid)) continue;
+        seen.add(rid);
+        recipes.push({ id: rid, name: String(o.title ?? o.asciiTitle ?? ""), url: this.officialUrl(rid) });
+      }
+    }
+    for (const rid of Array.isArray(body.recipeIds) ? body.recipeIds : []) {
+      if (typeof rid !== "string" || !RECIPE_ID.test(rid) || seen.has(rid)) continue;
+      seen.add(rid);
+      recipes.push({ id: rid, name: "", url: this.officialUrl(rid) });
+    }
+    return { ...collectionSummary(body, kind), recipes };
+  }
+
+  // Creates a custom list and returns it.
+  async createCollection(title: string): Promise<CollectionSummary> {
+    const { data } = await this.request("POST", this.listPath("custom"), { body: { title } });
+    const content = asRecord(asRecord(data)?.content) ?? asRecord(data);
+    if (!content || typeof content.id !== "string") throw new CookidooError("api", 200, "Creating the collection returned no id");
+    return collectionSummary(content, "custom");
+  }
+
+  // Adds official recipes to a custom list.
+  async collectRecipes(id: string, recipeIds: string[]): Promise<void> {
+    for (const r of recipeIds) if (!RECIPE_ID.test(r)) throw new CookidooError("api", 0, `Not a recipe id: ${JSON.stringify(r.slice(0, 40))}`);
+    await this.request("PUT", this.listPath("custom", id), { body: { recipeIds } });
+  }
+
+  // Takes one recipe out of a custom list; the recipe itself stays.
+  async uncollectRecipe(id: string, recipeId: string): Promise<void> {
+    if (!RECIPE_ID.test(recipeId)) throw new CookidooError("api", 0, `Not a recipe id: ${JSON.stringify(recipeId.slice(0, 40))}`);
+    await this.request("DELETE", `${this.listPath("custom", id)}/recipes/${encodeURIComponent(recipeId)}`);
+  }
+
+  // Saves an official collection (e.g. col501810) to the account.
+  async subscribeCollection(id: string): Promise<void> {
+    if (!RECIPE_ID.test(id)) throw new CookidooError("api", 0, `Not a collection id: ${JSON.stringify(id.slice(0, 40))}`);
+    await this.request("POST", this.listPath("official"), { body: { collectionId: id } });
+  }
+
+  // Takes a saved official collection off the account; the collection itself stays at Cookidoo.
+  async unsubscribeCollection(id: string): Promise<void> {
+    await this.request("DELETE", this.listPath("official", id));
+  }
+
+  // ---- Official recipes ----
+
+  private officialUrl(id: string): string {
+    return `${this.baseUrl}/recipes/recipe/${this.cfg.locale}/${id}`;
+  }
+
+  // Reads one official recipe as plain text.
+  async getOfficialRecipe(id: string): Promise<OfficialRecipe> {
+    if (!RECIPE_ID.test(id)) throw new CookidooError("api", 0, `Not a recipe id: ${JSON.stringify(id.slice(0, 40))}`);
+    const { data } = await this.request("GET", `recipes/recipe/${this.cfg.locale}/${encodeURIComponent(id)}`);
+    const body = asRecord(data);
+    if (!body || typeof body.title !== "string") throw new CookidooError("api", 200, `The recipe ${id} came back without a title`);
+    return officialRecipe(body, this.officialUrl(id));
+  }
+
   // Authenticated JSON request against https://cookidoo.<country>/<path>.
-  // DELETE is used only by deleteRecipe, which deletes one recipe by id.
+  // DELETE removes one recipe, one plan entry, one collection entry or one saved collection, each by id.
   private async request(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, opts: { body?: unknown; accept?: string } = {}): Promise<{ status: number; data: unknown }> {
     let { res, text } = await this.send(method, path, opts, await this.session.accessToken());
     // Several PATCHes in a row can hit Cookidoo's rate limit: wait and resend, up to three times.
@@ -280,3 +375,100 @@ function sleep(ms: number): Promise<void> {
 
 export type RecipeStore = Pick<CookidooClient, "createRecipe" | "patchRecipe" | "getRecipe" | "listRecipes" | "recipeUrl" | "deleteRecipe" | "uploadImage">;
 export type PlannerStore = Pick<CookidooClient, "getWeek" | "planRecipes" | "unplanRecipe" | "searchRecipes">;
+export type CollectionStore = Pick<
+  CookidooClient,
+  "listCollections" | "getCollection" | "createCollection" | "collectRecipes" | "uncollectRecipe" | "subscribeCollection" | "unsubscribeCollection" | "getOfficialRecipe"
+>;
+
+function collectionSummary(raw: unknown, kind: "custom" | "official"): CollectionSummary {
+  const o = asRecord(raw) ?? {};
+  const id = String(o.id ?? o.collectionId ?? "");
+  const ids = Array.isArray(o.recipeIds) ? o.recipeIds.length : 0;
+  const count = typeof o.recipeCount === "number" ? o.recipeCount : ids;
+  return { id, title: String(o.title ?? o.asciiTitle ?? ""), kind, recipe_count: count };
+}
+
+// Cookidoo step and tip text comes as HTML with <NOBR>, <strong> and entities.
+export function plainText(html: string): string {
+  return html
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/[ \t]+/g, " ")
+    .trim();
+}
+
+function quantityText(q: unknown): string {
+  const o = asRecord(q) ?? {};
+  const fmt = (n: unknown) => (typeof n === "number" ? String(n).replace(".", ",") : "");
+  if (o.value !== undefined) return fmt(o.value);
+  if (o.from !== undefined && o.to !== undefined) return `${fmt(o.from)}-${fmt(o.to)}`;
+  return "";
+}
+
+function officialRecipe(b: Record<string, unknown>, url: string): OfficialRecipe {
+  const arr = (v: unknown) => (Array.isArray(v) ? v : []);
+  const ingredients: string[] = [];
+  for (const g of arr(b.recipeIngredientGroups)) {
+    const group = asRecord(g) ?? {};
+    const title = typeof group.title === "string" && group.title.trim() ? group.title.trim() : "";
+    for (const i of arr(group.recipeIngredients)) {
+      const o = asRecord(i) ?? {};
+      const line = [quantityText(o.quantity), String(o.unitNotation ?? ""), String(o.ingredientNotation ?? "")].filter(Boolean).join(" ");
+      const prep = typeof o.preparation === "string" && o.preparation ? `, ${o.preparation}` : "";
+      const opt = o.optional === true ? " (optional)" : "";
+      ingredients.push(`${line}${prep}${opt}${title ? ` [${title}]` : ""}`);
+    }
+  }
+  const steps: string[] = [];
+  for (const g of arr(b.recipeStepGroups)) {
+    const group = asRecord(g) ?? {};
+    const title = typeof group.title === "string" && group.title.trim() ? `${group.title.trim()}: ` : "";
+    for (const st of arr(group.recipeSteps)) steps.push(title + plainText(String(asRecord(st)?.formattedText ?? "")));
+  }
+  const times = arr(b.times).map(asRecord);
+  const time = (type: string) => {
+    const v = asRecord(times.find((t) => t?.type === type)?.quantity)?.value;
+    return typeof v === "number" ? v : undefined;
+  };
+  const serving = asRecord(b.servingSize);
+  const servingValue = asRecord(serving?.quantity)?.value;
+  let nutrition: Record<string, string> | undefined;
+  const firstGroup = asRecord(arr(b.nutritionGroups)[0]);
+  const firstNutrition = asRecord(arr(firstGroup?.recipeNutritions)[0]);
+  if (firstNutrition) {
+    nutrition = {};
+    for (const n of arr(firstNutrition.nutritions)) {
+      const o = asRecord(n) ?? {};
+      if (typeof o.type === "string") nutrition[o.type] = `${String(o.number ?? "")} ${String(o.unittype ?? "")}`.trim();
+    }
+  }
+  const hints = arr(b.additionalInformation)
+    .map((h) => plainText(String(asRecord(h)?.content ?? "")))
+    .filter(Boolean);
+  const active = time("activeTime");
+  const total = time("totalTime");
+  return {
+    id: String(b.id ?? ""),
+    name: String(b.title),
+    url,
+    devices: arr(b.thermomixVersions).filter((d): d is string => typeof d === "string"),
+    ...(typeof servingValue === "number" ? { servings: { value: servingValue, unit: String(serving?.unitNotation ?? "") } } : {}),
+    ...(active !== undefined ? { active_time_s: active } : {}),
+    ...(total !== undefined ? { total_time_s: total } : {}),
+    ...(typeof b.difficulty === "string" ? { difficulty: b.difficulty } : {}),
+    ingredients,
+    steps,
+    hints,
+    ...(nutrition ? { nutrition_per_portion: nutrition } : {}),
+    collections: arr(b.inCollections)
+      .map(asRecord)
+      .filter((c): c is Record<string, unknown> => !!c && typeof c.id === "string")
+      .map((c) => ({ id: String(c.id), title: String(c.title ?? "") })),
+  };
+}
