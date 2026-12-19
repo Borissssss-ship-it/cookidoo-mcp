@@ -55,3 +55,18 @@ export interface PatchFields {
   // Cookidoo image path from uploadImage.
   image?: string;
 }
+
+// One day of "Meine Woche".
+export interface PlanDay {
+  date: string;
+  recipes: Array<{ id: string; name: string; source: "created" | "cookidoo"; url: string }>;
+}
+
+// One official Cookidoo recipe found by the search.
+export interface SearchHit {
+  id: string;
+  name: string;
+  url: string;
+  total_time_s?: number;
+  rating?: number;
+}
