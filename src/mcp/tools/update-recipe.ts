@@ -16,7 +16,7 @@ export function registerUpdateRecipe(server: McpServer, ctx: ToolContext, labels
     "update_recipe",
     {
       title: "Update a Thermomix recipe",
-      description: `Replace content of an existing Created Recipe. Ingredients and steps must be sent together. Tools, times (prep_time_s with total_time_s), yield and hints can be sent alone. The recipe cannot be renamed.\n\n${guide(labels)}`,
+      description: `Replace content of an existing Created Recipe. Ingredients and steps must be sent together. Name, tools, times (prep_time_s with total_time_s), yield and hints can be sent alone.\n\n${guide(labels)}`,
       inputSchema: updateSchema,
     },
     async (input) => {
