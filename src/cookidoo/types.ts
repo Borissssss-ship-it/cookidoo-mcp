@@ -44,6 +44,8 @@ export interface RecipeSummary {
 }
 
 export interface PatchFields {
+  // New name; Cookidoo accepts it as its own PATCH.
+  name?: string;
   ingredients?: string[];
   steps?: RecipeStep[];
   tools?: string[];
@@ -69,4 +71,33 @@ export interface SearchHit {
   url: string;
   total_time_s?: number;
   rating?: number;
+}
+
+// One recipe collection: a custom list ("Meine Sammlungen") or an official collection the account saved.
+export interface CollectionSummary {
+  id: string;
+  title: string;
+  kind: "custom" | "official";
+  recipe_count: number;
+}
+
+export interface CollectionDetail extends CollectionSummary {
+  recipes: Array<{ id: string; name: string; url: string }>;
+}
+
+// An official Cookidoo recipe, read-only, as text for reading or adapting.
+export interface OfficialRecipe {
+  id: string;
+  name: string;
+  url: string;
+  devices: string[];
+  servings?: { value: number; unit: string };
+  active_time_s?: number;
+  total_time_s?: number;
+  difficulty?: string;
+  ingredients: string[];
+  steps: string[];
+  hints: string[];
+  nutrition_per_portion?: Record<string, string>;
+  collections: Array<{ id: string; title: string }>;
 }
