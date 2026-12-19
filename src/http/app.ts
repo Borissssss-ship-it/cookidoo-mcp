@@ -16,6 +16,7 @@ export interface AppEnv {
 export interface AppDeps extends OAuthDeps {
   store: ToolContext["store"];
   planner?: ToolContext["planner"];
+  collections?: ToolContext["collections"];
   // Label language from COOKIDOO_LOCALE; default German.
   labels?: ToolContext["labels"];
 }
@@ -37,7 +38,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.use("/mcp", requireBearer<AppEnv>(deps.config));
   app.all("/mcp", (c) => {
     const user = c.get("user");
-    return handleMcp(c.req.raw, { store: deps.store, planner: deps.planner, labels: deps.labels, checkRate: () => limit(user) });
+    return handleMcp(c.req.raw, { store: deps.store, planner: deps.planner, collections: deps.collections, labels: deps.labels, checkRate: () => limit(user) });
   });
   app.notFound((c) => c.text("Not found", 404));
   app.onError((err, c) => {
