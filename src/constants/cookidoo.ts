@@ -19,6 +19,9 @@ export const FULL_VIEW_ACCEPT = "application/vnd.vorwerk.customer-recipe.full+js
 // Letters, digits, - and _ only: real ids are 26 characters of [0-9A-Z].
 export const RECIPE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
+// A plan day as Cookidoo keys it.
+export const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
+
 // Every outside call gets a timeout, so a stalled answer cannot hold the shared
 // login/refresh lock (and the tools of a warm instance) for Node's default 5 minutes.
 export const LOGIN_TIMEOUT_MS = 10_000;
