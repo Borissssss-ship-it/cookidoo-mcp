@@ -1,5 +1,5 @@
 // The amount of an ingredient line as structured data: a VOLUME annotation nested in the chip's
-// description. Shape as in the npm client @recode-software/cookidoo-api; whether the TM7 uses it
+// description. Shape as Cookidoo stores it in recipes copied from official ones; whether the TM7 uses it
 // (to tick off weighed ingredients, say) is not confirmed, so it is only sent when asked for.
 
 import { ValidationError } from "./errors.js";
@@ -12,7 +12,7 @@ export interface WeightInput {
 
 interface VolumeAnnotation {
   type: "VOLUME";
-  data: { amount: number; amountMax: number; unit: string; unitText: string };
+  data: { amount: number; amountMax?: number; unit: string; unitText: string };
   position: { offset: number; length: number };
 }
 
@@ -30,7 +30,8 @@ export function weightAnnotation(line: string, w: WeightInput, where: string): V
   }
   return {
     type: "VOLUME",
-    data: { amount: w.amount, amountMax: max, unit: w.unit, unitText: w.unit },
+    // Cookidoo leaves amountMax out unless the line gives a range.
+    data: { amount: w.amount, ...(max !== w.amount ? { amountMax: max } : {}), unit: w.unit, unitText: w.unit },
     position: { offset: 0, length: m[0].length },
   };
 }

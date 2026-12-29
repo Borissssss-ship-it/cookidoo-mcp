@@ -10,7 +10,7 @@ describe("ingredient weight", () => {
     const step = build({ ingredient: line, text: "Rüebli", weight: { amount: 300, unit: "g" } })[0]!;
     expect(step.annotations[0]).toEqual({
       type: "INGREDIENT",
-      data: { description: { text: line, annotations: [{ type: "VOLUME", data: { amount: 300, amountMax: 300, unit: "g", unitText: "g" }, position: { offset: 0, length: 5 } }] } },
+      data: { description: { text: line, annotations: [{ type: "VOLUME", data: { amount: 300, unit: "g", unitText: "g" }, position: { offset: 0, length: 5 } }] } },
       position: { offset: 0, length: 6 },
     });
   });
