@@ -12,8 +12,9 @@ export function registerGetRecipe(server: McpServer, ctx: ToolContext): void {
     {
       title: "Read a Thermomix recipe",
       description: "Read one Created Recipe: name, ingredients, steps as parts (text, ingredient chips, settings), tools, times, yield and hints. The steps can be edited and sent back with update_recipe.",
+      // Clients that still hold an older tool list send raw_chips as a string.
       inputSchema: z
-        .object({ id: recipeId, raw_chips: z.boolean().optional().describe("For debugging: also return the ingredient chips' data as Cookidoo stores it") })
+        .object({ id: recipeId, raw_chips: z.union([z.boolean(), z.enum(["true", "false"]).transform((v) => v === "true")]).optional().describe("For debugging: also return the ingredient chips' data as Cookidoo stores it") })
         .strict(),
     },
     async ({ id, raw_chips }) => {
