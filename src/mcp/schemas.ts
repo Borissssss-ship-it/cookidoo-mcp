@@ -34,6 +34,14 @@ const part = z.union([
     .object({
       ingredient: z.string().describe("Exact ingredient line"),
       text: z.string().optional().describe('Chip text shown in the step, e.g. "Zwiebeln"; default: the ingredient line'),
+      weight: z
+        .strictObject({
+          amount: z.number().positive(),
+          amount_max: z.number().positive().optional().describe('Upper end when the line gives a range ("300-320 g")'),
+          unit: z.string().min(1).describe('Unit as written in the line, e.g. "g"'),
+        })
+        .optional()
+        .describe("Experimental: also store the amount of the ingredient line as data. It must match the start of the line. Leave it out unless the user wants to test it."),
     })
     .strict(),
   z.object({ setting }).strict(),

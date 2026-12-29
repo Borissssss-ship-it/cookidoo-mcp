@@ -8,6 +8,7 @@ import { GERMAN, type Labels } from "../i18n/index.js";
 import { assertManualVaroma, assertModeOnDevices, varomaTemperature } from "./device-rules.js";
 import { buildMode, modeFromAnnotation, type ModeInput } from "./modes.js";
 import { DEFAULT_DEVICES } from "../constants/devices.js";
+import { weightAnnotation, weightFromDescription, type WeightInput } from "./weight.js";
 
 export interface SettingInput {
   // Optional: the web editor also saves settings without a time (speed and direction only).
@@ -20,7 +21,8 @@ export interface SettingInput {
 
 // `text` on an ingredient part is the chip text shown in the step ("Zwiebeln");
 // `ingredient` stays the exact ingredient line it weighs ("2 Zwiebeln, halbiert").
-export type StepPart = { text: string } | { ingredient: string; text?: string } | { setting: SettingInput } | { mode: ModeInput };
+// `weight` is optional structured data for the amount in that line; see weightAnnotation.
+export type StepPart = { text: string } | { ingredient: string; text?: string; weight?: WeightInput } | { setting: SettingInput } | { mode: ModeInput };
 
 export interface BuildOptions {
   labels?: Labels;
@@ -193,7 +195,7 @@ export function buildSteps(steps: StepInput[], ingredients: string[], options: B
         if (chip.trim() === "") throw new ValidationError(`${at}: chip text must not be empty`);
         // Offsets and lengths are UTF-16 code units, which is what String.length counts;
         // the Thermomix symbols are single BMP private-use characters, so each counts as 1.
-        annotations.push({ type: "INGREDIENT", data: { description: part.ingredient }, position: { offset: text.length, length: chip.length } });
+        annotations.push({ type: "INGREDIENT", data: { description: part.weight ? { text: part.ingredient, annotations: [weightAnnotation(part.ingredient, part.weight, at)] } : part.ingredient }, position: { offset: text.length, length: chip.length } });
         text += chip;
       } else if ("mode" in part) {
         assertModeOnDevices(part.mode.name, tools, at);
@@ -239,8 +241,10 @@ export function stepToParts(step: RecipeStep): { parts: StepPart[]; other_annota
     if (mode) {
       parts.push({ mode });
     } else if (a.type === "INGREDIENT") {
-      const ingredient = String(data.description ?? covered);
-      parts.push(covered === ingredient ? { ingredient } : { ingredient, text: covered });
+      const described = data.description as string | { text?: unknown } | undefined;
+      const ingredient = String((typeof described === "object" ? described.text : described) ?? covered);
+      const weight = weightFromDescription(ingredient, data.description);
+      parts.push({ ingredient, ...(covered === ingredient ? {} : { text: covered }), ...(weight ? { weight } : {}) });
     } else {
       const value = (data.temperature as { value?: unknown } | undefined)?.value;
       const temp = value === "varoma" ? "varoma" : value === undefined ? undefined : Number(value);

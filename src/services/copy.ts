@@ -6,6 +6,7 @@ import type { Device } from "../constants/devices.js";
 import { ValidationError } from "../domain/errors.js";
 import { stepToParts, type StepInput, type StepPart } from "../domain/recipe-builder.js";
 import { scaleLine } from "../domain/scale.js";
+import { weightOfLine } from "../domain/weight.js";
 import { planCreate, saveCreate, type CreateInput, type ServiceDeps } from "./recipes.js";
 
 const IMAGE_PATH_IN_URL = new RegExp(`(${IMAGE_PATH_PATTERN})`);
@@ -49,7 +50,9 @@ export async function copyRecipe(store: RecipeStore, id: string, opts: CopyOptio
       parts: parts.map((p): StepPart => {
         if (!("ingredient" in p)) return p;
         const line = renamed.get(p.ingredient) ?? p.ingredient;
-        return p.text === undefined ? { ingredient: line } : { ingredient: line, text: p.text };
+        // A stored weight follows the scaled line.
+        const weight = p.weight && weightOfLine(line);
+        return { ingredient: line, ...(p.text === undefined ? {} : { text: p.text }), ...(weight ? { weight } : {}) };
       }),
     };
   });

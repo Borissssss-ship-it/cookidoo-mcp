@@ -44,8 +44,12 @@ function normalizeAnnotation(raw: unknown): RecipeAnnotation | undefined {
   const pos = asRecord(a?.position);
   if (!a || typeof a.type !== "string" || !pos) return undefined;
   const data = { ...(asRecord(a.data) ?? {}) };
-  // The full view returns an ingredient chip's description as {text, annotations}.
-  if (a.type === "INGREDIENT" && data.description !== undefined) data.description = textOf(data.description);
+  // The full view returns an ingredient chip's description as {text, annotations}. Without
+  // annotations it becomes the plain text; with them (a VOLUME, say) it is kept as it came.
+  if (a.type === "INGREDIENT" && data.description !== undefined) {
+    const nested = asRecord(data.description)?.annotations;
+    if (!Array.isArray(nested) || nested.length === 0) data.description = textOf(data.description);
+  }
   return {
     type: a.type,
     // MODE annotations need their name to be decoded back into a mode part.
