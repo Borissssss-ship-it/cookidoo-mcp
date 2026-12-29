@@ -12,12 +12,18 @@ export function registerGetRecipe(server: McpServer, ctx: ToolContext): void {
     {
       title: "Read a Thermomix recipe",
       description: "Read one Created Recipe: name, ingredients, steps as parts (text, ingredient chips, settings), tools, times, yield and hints. The steps can be edited and sent back with update_recipe.",
-      inputSchema: z.object({ id: recipeId }).strict(),
+      inputSchema: z
+        .object({ id: recipeId, raw_chips: z.boolean().optional().describe("For debugging: also return the ingredient chips' data as Cookidoo stores it") })
+        .strict(),
     },
-    async ({ id }) => {
+    async ({ id, raw_chips }) => {
       try {
         ctx.checkRate();
-        return ok(presentRecipe(await store.getRecipe(id), store.recipeUrl(id)));
+        const recipe = await store.getRecipe(id);
+        const shown = presentRecipe(recipe, store.recipeUrl(id));
+        if (!raw_chips) return ok(shown);
+        const chips = recipe.steps.map((s) => s.annotations.filter((a) => a.type === "INGREDIENT").map((a) => a.data));
+        return ok({ ...shown, raw_chips: chips });
       } catch (e) {
         return fail(describeError(e), { id });
       }
